@@ -1,27 +1,33 @@
 # term
 
-Persistent terminal sessions for AI agents and scripts, backed by an isolated
+Persistent terminal sessions for AI agents, backed by an isolated
 [tmux](https://github.com/tmux/tmux) server.
 
-Most agents run each shell command in a fresh process, so `cd`, environment
-variables, an open SSH connection, an activated virtualenv, a `sudo` session — none
-of it survives between commands. `term` gives you **named, long-lived shells** you
-can open once and drive command by command, like a human keeping a terminal open.
-Completion and exit-code detection are marker-based, so they work **through SSH**.
+Agents run each shell command in a fresh process, so `cd`, env vars, an open SSH
+connection, an activated venv — none of it survives between commands. `term` gives
+you **named, long-lived shells** you drive command by command, like a human keeping
+a terminal open. Completion and exit-code detection are marker-based, so they work
+**through SSH**.
 
-It's a single ~150-line script. The only runtime dependency is `tmux`.
+It's a single script (`scripts/term`) packaged as an [Agent Skill](https://agentskills.io).
+The only runtime dependency is `tmux`.
 
 ## Install
 
+One-liner (installs into each detected agent — Claude Code, Codex):
+
 ```sh
-git clone https://github.com/mediavee/term.git
-cd term
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/mediavee/term/main/install.sh | sh
 ```
 
-This symlinks `term` into `~/.local/bin` and the Claude Code skill into
-`~/.claude/skills`. Make sure `~/.local/bin` is on your `PATH`. Or just copy the
-`term` script anywhere on your `PATH`.
+Add `| sh -s -- --cli` to also expose a `term` command on your `PATH` for manual use.
+
+Or use the standard Agent Skills tooling:
+
+```sh
+gh skill install mediavee/term term --agent claude-code   # or: --agent codex
+git clone https://github.com/mediavee/term ~/.claude/skills/term
+```
 
 `tmux` must be installed (`brew install tmux`, `apt install tmux`, ...).
 
@@ -38,41 +44,31 @@ term close <name>                     kill a session
 term reset                            kill all sessions
 ```
 
-### Example: a single SSH connection across many commands
+### Example: one SSH connection across many commands
 
 ```sh
-term open prod ssh deploy@host        # opens the connection (state persists below)
+term open prod ssh deploy@host        # state persists below
 term run  prod 'cd /srv/app && git pull'
 term run  prod 'docker compose up -d' # still in /srv/app, same connection
-term run  prod -t 600 './deploy.sh'   # longer timeout for slow commands
 term close prod
 ```
 
-Pair it with SSH connection multiplexing (`ControlMaster auto` / `ControlPersist`
-in `~/.ssh/config`) for instant reconnections.
-
-## Agent integration
-
-- **Any agent** (Codex, Cursor, Copilot, Gemini CLI, Aider, ...): [`AGENTS.md`](AGENTS.md)
-  documents the CLI in the cross-tool standard format.
-- **Claude Code**: [`skill/SKILL.md`](skill/SKILL.md) is auto-installed and triggers
-  whenever a task needs a persistent terminal.
+Pair it with SSH multiplexing (`ControlMaster auto` / `ControlPersist` in
+`~/.ssh/config`) for instant reconnections.
 
 ## How it works
 
 Sessions live on a dedicated tmux server (`-L term`), isolated from any tmux you run
-yourself. `run` types `<command>` framed by unique start/end markers; the end marker
-carries the command's exit code. The output is read back with `capture-pane` and
-sliced between the markers. Because the markers are just text the shell prints, the
-mechanism is transparent to whatever runs in the pane — a local shell or a remote one
-over SSH.
+yourself. `run` types the command framed by unique start/end markers; the end marker
+carries the exit code. Output is read back with `capture-pane` and sliced between the
+markers — transparent to whatever runs in the pane, local or remote over SSH.
 
 ## Notes
 
 - `run` expects a POSIX/bash/zsh shell and one logical command (chain with `&&`, `;`, `|`).
   For `fish` or a raw REPL/TUI, drive it with `send` + `key` + `read`.
 - A command that waits for input (sudo/ssh password) won't complete a `run`; use
-  `send` + `read`, or expect the timeout. The command keeps running — poll with `read`.
+  `send` + `read`, or expect the timeout — the command keeps running, poll with `read`.
 - Tune via env vars: `TERM_TIMEOUT`, `TERM_HISTORY`, `TERM_POLL`, `TERM_SOCKET`.
 
 ## License

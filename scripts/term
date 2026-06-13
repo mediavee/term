@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # term — persistent terminal sessions backed by an isolated tmux server.
-#
-# Each session is a long-lived shell that keeps its state (cwd, env, sudo,
-# venv, an open ssh connection...) between commands. `run` sends a command,
-# waits for it to finish, and returns its output + exit code; completion is
-# detected from markers printed by the shell, so it works through ssh too.
+# Each session is a long-lived shell whose state (cwd, env, sudo, an open ssh
+# connection...) survives between commands. `run` detects completion from markers
+# the shell prints, so it works through ssh too.
 
 set -uo pipefail
 
@@ -18,9 +16,9 @@ die() { printf 'term: %s\n' "$*" >&2; exit 1; }
 
 clean() {
   perl -pe '
-    s/\e\][^\a\e]*(?:\a|\e\\)//g;   # OSC
-    s/\e\[[0-9;?]*[ -\/]*[@-~]//g;  # CSI
-    s/\e[@-Z\\-_]//g;               # other escapes
+    s/\e\][^\a\e]*(?:\a|\e\\)//g;
+    s/\e\[[0-9;?]*[ -\/]*[@-~]//g;
+    s/\e[@-Z\\-_]//g;
     s/\r//g;
   '
 }
@@ -31,8 +29,7 @@ trim_blanks() {
 
 session_exists() { TM has-session -t "=$1" 2>/dev/null; }
 
-# "=name:" forces an exact session match while resolving to its active pane;
-# "=name" alone is rejected as a pane target by send-keys/capture-pane.
+# "=name:" forces an exact session match while resolving to its active pane.
 snap() { TM capture-pane -t "=$1:" -p -J -S "-${2:-200000}" 2>/dev/null | clean; }
 
 usage() {
@@ -132,6 +129,9 @@ cmd_close() {
 }
 
 sub="${1:-}"; shift 2>/dev/null || true
+case "$sub" in ""|-h|--help|help) usage; exit 0;; esac
+command -v tmux >/dev/null 2>&1 || die "tmux is required — install it (brew install tmux / apt install tmux)"
+
 case "$sub" in
   open)        cmd_open "$@";;
   run)         cmd_run "$@";;
@@ -141,6 +141,5 @@ case "$sub" in
   list|ls)     cmd_list;;
   close|kill)  cmd_close "$@";;
   reset)       TM kill-server 2>/dev/null; echo "all sessions killed";;
-  ""|-h|--help|help) usage;;
   *)           die "unknown subcommand '$sub' (try: term --help)";;
 esac

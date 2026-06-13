@@ -1,9 +1,14 @@
 ---
 name: term
 description: Open and drive persistent terminal sessions (tmux-backed) whose shell state — cwd, env, sudo, an open SSH connection, a REPL — survives across commands. Use when a task needs a shell kept alive between commands instead of one-shot shells, e.g. running several commands over a single SSH connection.
+license: MIT
+compatibility: Requires tmux
+metadata:
+  author: mediavee
+  version: "1.0"
 ---
 
-Persistent terminals via the `term` CLI (must be on PATH). Run `term` with no args for the full help.
+Persistent terminals via the bundled CLI at `scripts/term`. Invoke it as `${CLAUDE_SKILL_DIR}/scripts/term` on Claude Code, or `scripts/term` relative to this skill on other agents (shown below as `term`). Run `term` with no args for the full help.
 
 - `term open <name> [command...]` — start a session; optional first command (e.g. `ssh host`)
 - `term run <name> [-t SECS] <command>` — run a command, wait, return output + exit code (works through SSH)
