@@ -36,14 +36,16 @@ usage() {
   cat <<'EOF'
 term — persistent terminal sessions (isolated tmux server)
 
-  term open  <name> [command...]        create a session; optional first command (e.g. ssh host)
-  term run   <name> [-t SECS] <command> send a command, wait, print its output + exit code
-  term send  <name> <text...>           type a line + Enter (prompts: passwords, y/n, REPL input)
-  term key   <name> <key...>            send raw tmux keys (e.g. C-c, Up, Enter, C-d)
-  term read  <name> [lines]             show the last N lines on screen (default 60)
-  term list                             list open sessions
-  term close <name>                     kill a session
-  term reset                            kill all sessions
+  term open   <name> [command...]        create a session; optional first command (e.g. ssh host)
+  term run    <name> [-t SECS] <command> send a command, wait, print output + exit code (exit-coded)
+  term wait   <name> [-t SECS] <pattern> wait until <pattern> (regex) appears on screen
+  term send   <name> <text...>           type a line + Enter (prompts: passwords, y/n, REPL input)
+  term key    <name> <key...>            send raw tmux keys (e.g. C-c, Up, Enter, C-d)
+  term read   <name> [lines]             show the last N lines on screen (default 60)
+  term attach <name>                     attach to a session (human, needs a TTY)
+  term list                              list open sessions
+  term close  <name>                     kill a session
+  term reset                             kill all sessions
 EOF
 }
 
@@ -77,8 +79,8 @@ cmd_run() {
   local id="${RANDOM}${RANDOM}"
   local start="###TERM_START_${id}###"
   local endre="^###TERM_END_${id}:[0-9]+###$"
-  # Leading \n on the end marker keeps it on its own line even when the command's
-  # output has no trailing newline (otherwise the marker glues to the last line).
+  # Leading \n keeps the end marker on its own line even when the command's
+  # output has no trailing newline (otherwise it glues to the last line).
   local line="printf '\n%s\n' '$start'; $command; __trc=\$?; printf '\n###TERM_END_%s:%s###\n' '$id' \"\$__trc\""
   TM send-keys -t "=$name:" -l "$line"
   TM send-keys -t "=$name:" Enter
@@ -95,12 +97,29 @@ cmd_run() {
   if [ "$timed_out" -eq 1 ]; then
     printf '%s\n' "$full" | awk -v s="^${start}$" 'f{print} $0~s{f=1}' | trim_blanks
     echo "--- still running after ${timeout}s; check later: term read $name ---"
-    return 0
+    return 124
   fi
   out="$(printf '%s\n' "$full" | awk -v s="^${start}$" -v e="$endre" '$0~e{f=0} f{print} $0~s{f=1}' | trim_blanks)"
   rc="$(printf '%s\n' "$full" | grep -oE "###TERM_END_${id}:[0-9]+###" | tail -1 | sed -E 's/.*:([0-9]+)###/\1/')"
   [ -n "$out" ] && printf '%s\n' "$out"
   echo "--- exit: ${rc:-?} ---"
+  return "${rc:-1}"
+}
+
+cmd_wait() {
+  local name="$1"; shift || true
+  [ -n "${name:-}" ] || die "usage: term wait <name> [-t SECS] <pattern>"
+  session_exists "$name" || die "no session '$name'"
+  local timeout="$DEFAULT_TIMEOUT"
+  if [ "${1:-}" = "-t" ] || [ "${1:-}" = "--timeout" ]; then timeout="$2"; shift 2; fi
+  local pattern="$*"
+  [ -n "$pattern" ] || die "empty pattern"
+  local deadline=$(( $(date +%s) + timeout ))
+  while :; do
+    if snap "$name" 500 | grep -qE -- "$pattern"; then cmd_read "$name" 10; return 0; fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then echo "term: timeout after ${timeout}s waiting for: $pattern" >&2; return 124; fi
+    sleep "$POLL"
+  done
 }
 
 cmd_send() {
@@ -122,6 +141,13 @@ cmd_read() {
   snap "$name" "$((n + 300))" | awk -v n="$n" '{a[c++]=$0} END{while(c>0 && a[c-1]~/^[[:space:]]*$/)c--; s=(c>n)?c-n:0; for(i=s;i<c;i++)print a[i]}'
 }
 
+cmd_attach() {
+  local name="$1"
+  [ -n "${name:-}" ] || die "usage: term attach <name>"
+  session_exists "$name" || die "no session '$name'"
+  exec tmux -L "$SOCKET" attach -t "=$name"
+}
+
 cmd_list() { TM list-sessions -F '#{session_name}  (#{session_windows}w)' 2>/dev/null || echo "(no sessions)"; }
 
 cmd_close() {
@@ -137,9 +163,11 @@ command -v tmux >/dev/null 2>&1 || die "tmux is required — install it (brew in
 case "$sub" in
   open)        cmd_open "$@";;
   run)         cmd_run "$@";;
+  wait)        cmd_wait "$@";;
   send)        cmd_send "$@";;
   key)         cmd_key "$@";;
   read)        cmd_read "$@";;
+  attach)      cmd_attach "$@";;
   list|ls)     cmd_list;;
   close|kill)  cmd_close "$@";;
   reset)       TM kill-server 2>/dev/null; echo "all sessions killed";;

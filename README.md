@@ -34,14 +34,16 @@ git clone https://github.com/mediavee/term ~/.claude/skills/term
 ## Usage
 
 ```
-term open  <name> [command...]        create a session; optional first command (e.g. ssh host)
-term run   <name> [-t SECS] <command> send a command, wait, print its output + exit code
-term send  <name> <text...>           type a line + Enter (prompts: passwords, y/n, REPL input)
-term key   <name> <key...>            send raw tmux keys (e.g. C-c, Up, Enter, C-d)
-term read  <name> [lines]             show the last N lines on screen (default 60)
-term list                             list open sessions
-term close <name>                     kill a session
-term reset                            kill all sessions
+term open   <name> [command...]        create a session; optional first command (e.g. ssh host)
+term run    <name> [-t SECS] <command> send a command, wait, print output + exit code (exit-coded)
+term wait   <name> [-t SECS] <pattern> wait until <pattern> (regex) appears on screen
+term send   <name> <text...>           type a line + Enter (prompts: passwords, y/n, REPL input)
+term key    <name> <key...>            send raw tmux keys (e.g. C-c, Up, Enter, C-d)
+term read   <name> [lines]             show the last N lines on screen (default 60)
+term attach <name>                     attach to a session (human, needs a TTY)
+term list                              list open sessions
+term close  <name>                     kill a session
+term reset                             kill all sessions
 ```
 
 ### Example: one SSH connection across many commands
