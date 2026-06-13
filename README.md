@@ -69,6 +69,8 @@ markers — transparent to whatever runs in the pane, local or remote over SSH.
   For `fish` or a raw REPL/TUI, drive it with `send` + `key` + `read`.
 - A command that waits for input (sudo/ssh password) won't complete a `run`; use
   `send` + `read`, or expect the timeout — the command keeps running, poll with `read`.
+- A malformed command (e.g. an unbalanced quote) leaves the shell at a continuation
+  prompt; recover with `term key <name> C-c` or `term reset`.
 - Tune via env vars: `TERM_TIMEOUT`, `TERM_HISTORY`, `TERM_POLL`, `TERM_SOCKET`.
 
 ## License

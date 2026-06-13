@@ -77,7 +77,9 @@ cmd_run() {
   local id="${RANDOM}${RANDOM}"
   local start="###TERM_START_${id}###"
   local endre="^###TERM_END_${id}:[0-9]+###$"
-  local line="printf '\n%s\n' '$start'; $command; __trc=\$?; printf '###TERM_END_%s:%s###\n' '$id' \"\$__trc\""
+  # Leading \n on the end marker keeps it on its own line even when the command's
+  # output has no trailing newline (otherwise the marker glues to the last line).
+  local line="printf '\n%s\n' '$start'; $command; __trc=\$?; printf '\n###TERM_END_%s:%s###\n' '$id' \"\$__trc\""
   TM send-keys -t "=$name:" -l "$line"
   TM send-keys -t "=$name:" Enter
 
