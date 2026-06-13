@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# term — persistent terminal sessions backed by an isolated tmux server.
+#
+# Each session is a long-lived shell that keeps its state (cwd, env, sudo,
+# venv, an open ssh connection...) between commands. `run` sends a command,
+# waits for it to finish, and returns its output + exit code; completion is
+# detected from markers printed by the shell, so it works through ssh too.
+
+set -uo pipefail
+
+SOCKET="${TERM_SOCKET:-term}"
+HISTORY_LIMIT="${TERM_HISTORY:-200000}"
+DEFAULT_TIMEOUT="${TERM_TIMEOUT:-120}"
+POLL="${TERM_POLL:-0.3}"
+
+TM() { tmux -L "$SOCKET" "$@"; }
+die() { printf 'term: %s\n' "$*" >&2; exit 1; }
+
+clean() {
+  perl -pe '
+    s/\e\][^\a\e]*(?:\a|\e\\)//g;   # OSC
+    s/\e\[[0-9;?]*[ -\/]*[@-~]//g;  # CSI
+    s/\e[@-Z\\-_]//g;               # other escapes
+    s/\r//g;
+  '
+}
+
+trim_blanks() {
+  awk 'NF{p=1} p{print}' | awk '{a[n++]=$0} END{while(n>0 && a[n-1]~/^[[:space:]]*$/)n--; for(i=0;i<n;i++)print a[i]}'
+}
+
+session_exists() { TM has-session -t "=$1" 2>/dev/null; }
+
+# "=name:" forces an exact session match while resolving to its active pane;
+# "=name" alone is rejected as a pane target by send-keys/capture-pane.
+snap() { TM capture-pane -t "=$1:" -p -J -S "-${2:-200000}" 2>/dev/null | clean; }
+
+usage() {
+  cat <<'EOF'
+term — persistent terminal sessions (isolated tmux server)
+
+  term open  <name> [command...]        create a session; optional first command (e.g. ssh host)
+  term run   <name> [-t SECS] <command> send a command, wait, print its output + exit code
+  term send  <name> <text...>           type a line + Enter (prompts: passwords, y/n, REPL input)
+  term key   <name> <key...>            send raw tmux keys (e.g. C-c, Up, Enter, C-d)
+  term read  <name> [lines]             show the last N lines on screen (default 60)
+  term list                             list open sessions
+  term close <name>                     kill a session
+  term reset                            kill all sessions
+EOF
+}
+
+cmd_open() {
+  local name="$1"; shift || true
+  [ -n "${name:-}" ] || die "usage: term open <name> [command...]"
+  if session_exists "$name"; then echo "session '$name' already open"; return 0; fi
+  TM new-session -d -s "$name" -x 220 -y 50 || die "could not create session"
+  TM set-option -t "=$name" history-limit "$HISTORY_LIMIT" >/dev/null 2>&1
+  if [ "$#" -gt 0 ]; then
+    TM send-keys -t "=$name:" -l "$*"
+    TM send-keys -t "=$name:" Enter
+    sleep 1.5
+    echo "opened '$name' and ran: $*"
+    snap "$name" 40
+  else
+    echo "opened '$name'"
+  fi
+}
+
+cmd_run() {
+  local name="$1"; shift || true
+  [ -n "${name:-}" ] || die "usage: term run <name> [-t SECS] <command>"
+  session_exists "$name" || die "no session '$name' (open it first: term open $name)"
+
+  local timeout="$DEFAULT_TIMEOUT"
+  if [ "${1:-}" = "-t" ] || [ "${1:-}" = "--timeout" ]; then timeout="$2"; shift 2; fi
+  local command="$*"
+  [ -n "$command" ] || die "empty command"
+
+  local id="${RANDOM}${RANDOM}"
+  local start="###TERM_START_${id}###"
+  local endre="^###TERM_END_${id}:[0-9]+###$"
+  local line="printf '\n%s\n' '$start'; $command; __trc=\$?; printf '###TERM_END_%s:%s###\n' '$id' \"\$__trc\""
+  TM send-keys -t "=$name:" -l "$line"
+  TM send-keys -t "=$name:" Enter
+
+  local deadline=$(( $(date +%s) + timeout )) timed_out=0
+  while :; do
+    if snap "$name" 60 | grep -qE "$endre"; then break; fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then timed_out=1; break; fi
+    sleep "$POLL"
+  done
+
+  local full out rc
+  full="$(snap "$name")"
+  if [ "$timed_out" -eq 1 ]; then
+    printf '%s\n' "$full" | awk -v s="^${start}$" 'f{print} $0~s{f=1}' | trim_blanks
+    echo "--- still running after ${timeout}s; check later: term read $name ---"
+    return 0
+  fi
+  out="$(printf '%s\n' "$full" | awk -v s="^${start}$" -v e="$endre" '$0~e{f=0} f{print} $0~s{f=1}' | trim_blanks)"
+  rc="$(printf '%s\n' "$full" | grep -oE "###TERM_END_${id}:[0-9]+###" | tail -1 | sed -E 's/.*:([0-9]+)###/\1/')"
+  [ -n "$out" ] && printf '%s\n' "$out"
+  echo "--- exit: ${rc:-?} ---"
+}
+
+cmd_send() {
+  local name="$1"; shift || true
+  session_exists "$name" || die "no session '$name'"
+  TM send-keys -t "=$name:" -l "$*"
+  TM send-keys -t "=$name:" Enter
+}
+
+cmd_key() {
+  local name="$1"; shift || true
+  session_exists "$name" || die "no session '$name'"
+  TM send-keys -t "=$name:" "$@"
+}
+
+cmd_read() {
+  local name="$1"; local n="${2:-60}"
+  session_exists "$name" || die "no session '$name'"
+  snap "$name" "$((n + 300))" | awk -v n="$n" '{a[c++]=$0} END{while(c>0 && a[c-1]~/^[[:space:]]*$/)c--; s=(c>n)?c-n:0; for(i=s;i<c;i++)print a[i]}'
+}
+
+cmd_list() { TM list-sessions -F '#{session_name}  (#{session_windows}w)' 2>/dev/null || echo "(no sessions)"; }
+
+cmd_close() {
+  local name="$1"
+  session_exists "$name" || { echo "no session '$name'"; return 0; }
+  TM kill-session -t "=$name" && echo "closed '$name'"
+}
+
+sub="${1:-}"; shift 2>/dev/null || true
+case "$sub" in
+  open)        cmd_open "$@";;
+  run)         cmd_run "$@";;
+  send)        cmd_send "$@";;
+  key)         cmd_key "$@";;
+  read)        cmd_read "$@";;
+  list|ls)     cmd_list;;
+  close|kill)  cmd_close "$@";;
+  reset)       TM kill-server 2>/dev/null; echo "all sessions killed";;
+  ""|-h|--help|help) usage;;
+  *)           die "unknown subcommand '$sub' (try: term --help)";;
+esac
